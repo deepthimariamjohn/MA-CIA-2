@@ -1,0 +1,353 @@
+#IMPORTING LIBRARIES
+import pandas as pd
+import numpy as np
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import seaborn as sns
+import json, joblib, warnings
+warnings.filterwarnings("ignore")
+ 
+from sklearn.model_selection import train_test_split, cross_val_score
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
+from sklearn.compose import ColumnTransformer
+from sklearn.pipeline import Pipeline
+from sklearn.linear_model import LinearRegression, Ridge
+from sklearn.ensemble import RandomForestRegressor, GradientBoostingRegressor
+from sklearn.metrics import r2_score, mean_absolute_error, mean_squared_error
+sns.set_style("whitegrid")
+OUT = "outputs"
+import os
+os.makedirs(OUT, exist_ok=True)
+
+#READING THE DATASET
+df=pd.read_csv('Social_Media_Advertising.csv')
+df.head()
+print(df.shape)
+print(df.dtypes)
+print(df.isnull().sum())
+
+#EXPLORATORY DATA ANALYSIS
+
+plt.figure(figsize=(5,4))
+
+df["Channel_Used"].value_counts().plot(kind="bar")
+
+plt.title("Campaigns by Channel")
+plt.xlabel("Channel")
+plt.ylabel("Count")
+
+plt.xticks(rotation=0)
+plt.tight_layout()
+plt.show()
+
+plt.figure(figsize=(5,4))
+
+df["Target_Audience"].value_counts().plot(kind="bar")
+
+plt.title("Target Audience Distribution")
+
+plt.xticks(rotation=45)
+
+plt.show()
+
+plt.figure(figsize=(5,4))
+
+df["Customer_Segment"].value_counts().plot(kind="bar")
+
+plt.title("Customer Segment")
+
+plt.xticks(rotation=45)
+
+plt.show()
+
+plt.figure(figsize=(5,4))
+
+plt.hist(df["Conversion_Rate"], bins=30)
+
+plt.title("Distribution of Conversion Rate")
+
+plt.xlabel("Conversion Rate")
+
+plt.show()
+
+plt.figure(figsize=(5,4))
+
+df.boxplot(column="ROI", by="Channel_Used")
+
+plt.title("ROI by Marketing Channel")
+
+plt.suptitle("")
+
+plt.xlabel("Channel")
+
+plt.ylabel("ROI")
+
+plt.show()
+
+#leaning + feature engineering
+# Acquisition_Cost comes in as "$500.00" strings -> numeric
+df["Acquisition_Cost"] = (
+    df["Acquisition_Cost"].replace(r"[\$,]", "", regex=True).astype(float)
+)
+
+# Duration comes in as "15 Days" -> numeric days
+df["Duration_Days"] = df["Duration"].str.extract(r"(\d+)").astype(float)
+
+# Date -> datetime, extract month/day-of-week/quarter (seasonality signal)
+df["Date"] = pd.to_datetime(df["Date"])
+df["Month"] = df["Date"].dt.month
+df["DayOfWeek"] = df["Date"].dt.dayofweek
+df["Quarter"] = df["Date"].dt.quarter
+
+# Derived performance ratios (available at/near campaign end, useful predictors)
+df["CTR"] = df["Clicks"] / df["Impressions"]                     # click-through rate
+df["Cost_per_Click"] = df["Acquisition_Cost"] / df["Clicks"].replace(0, np.nan)
+df["Clicks_per_Engagement"] = df["Clicks"] / df["Engagement_Score"].replace(0, np.nan)
+df.fillna(0, inplace=True)
+
+target = "ROI"
+
+categorical_features = [
+    "Target_Audience", "Campaign_Goal", "Channel_Used",
+    "Location", "Language", "Customer_Segment", "Company"
+]
+numeric_features = [
+    "Duration_Days", "Conversion_Rate", "Acquisition_Cost",
+    "Clicks", "Impressions", "Engagement_Score",
+    "CTR", "Cost_per_Click", "Clicks_per_Engagement",
+    "Month", "DayOfWeek", "Quarter"
+]
+
+X = df[categorical_features + numeric_features]
+y = df[target]
+plt.figure(figsize=(10,5))
+
+df["Company"].value_counts().head(10).plot(kind="bar")
+
+plt.title("Top 10 Companies")
+
+plt.xticks(rotation=45)
+
+plt.show()
+
+# 3. TRAIN / TEST SPLIT
+# ----------------------------------------------------------------------
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.2, random_state=42
+)
+print(f"Train: {X_train.shape}, Test: {X_test.shape}")
+
+categorical_features = [
+    "Target_Audience",
+    "Campaign_Goal",
+    "Channel_Used",
+    "Location",
+    "Language",
+    "Customer_Segment",
+    "Company"
+]
+
+numeric_features = [
+    "Duration_Days",
+    "Conversion_Rate",
+    "Acquisition_Cost",
+    "Clicks",
+    "Impressions",
+    "Engagement_Score",
+    "CTR",
+    "Cost_per_Click",
+    "Clicks_per_Engagement",
+    "Month",
+    "DayOfWeek",
+    "Quarter"
+]
+# Company has 50 unique values, others fewer -> OneHot is fine for all
+preprocessor = ColumnTransformer(
+    transformers=[
+        ("cat", OneHotEncoder(handle_unknown="ignore", sparse=True), categorical_features),
+        ("num", StandardScaler(), numeric_features),
+    ]
+)
+# Create binary target variable:
+# ROI > 3  -> 1 (High ROI)
+# ROI <= 3 -> 0 (Low ROI)
+df["High_ROI"] = np.where(df["ROI"] > 3, 1, 0)
+
+# Check the first few rows
+print(df[["ROI", "High_ROI"]].head())
+
+# Check class distribution
+print("\nClass Distribution:")
+print(df["High_ROI"].value_counts())
+
+print("\nClass Distribution (%):")
+print(df["High_ROI"].value_counts(normalize=True) * 100)
+
+X = df.drop(columns=["ROI", "High_ROI"])
+y = df["High_ROI"]
+
+#Test-train split
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.2, random_state=42
+)
+print(f"Train: {X_train.shape}, Test: {X_test.shape}")
+
+from sklearn.linear_model import LogisticRegression
+from sklearn.tree import DecisionTreeClassifier
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.ensemble import GradientBoostingClassifier
+models = {
+    "Logistic Regression": LogisticRegression(
+        max_iter=1000,
+        random_state=42
+    ),
+
+    "Decision Tree": DecisionTreeClassifier(
+        max_depth=12,
+        min_samples_leaf=5,
+        random_state=42
+    ),
+
+    "Random Forest": RandomForestClassifier(
+        n_estimators=120,
+        max_depth=12,
+        min_samples_leaf=5,
+        n_jobs=-1,
+        random_state=42
+    ),
+
+    "Gradient Boosting": GradientBoostingClassifier(
+        n_estimators=120,
+        learning_rate=0.08,
+        max_depth=4,
+        random_state=42
+    ),
+}
+results = {}
+fitted_pipelines = {}
+
+from sklearn.metrics import (
+    accuracy_score,
+    precision_score,
+    recall_score,
+    f1_score,
+    roc_auc_score,
+    confusion_matrix,
+    classification_report,
+    roc_curve
+)
+
+# TRAIN AND EVALUATE ALL CLASSIFICATION MODELS
+
+results = {}
+fitted_pipelines = {}
+
+for name, model in models.items():
+
+    print("=" * 60)
+    print(f"Training {name} to Predict High ROI / Low ROI")
+    print("=" * 60)
+
+    # Create pipeline
+    pipe = Pipeline([
+        ("prep", preprocessor),
+        ("model", model)
+    ])
+
+    # Train the model
+    pipe.fit(X_train, y_train)
+
+    # Predict class labels (0 = Low ROI, 1 = High ROI)
+    y_pred = pipe.predict(X_test)
+
+    # Predict probabilities (needed for ROC-AUC)
+    if hasattr(pipe, "predict_proba"):
+        y_prob = pipe.predict_proba(X_test)[:, 1]
+        auc = roc_auc_score(y_test, y_prob)
+    else:
+        auc = np.nan
+
+    # Evaluation Metrics
+    accuracy = accuracy_score(y_test, y_pred)
+    precision = precision_score(y_test, y_pred)
+    recall = recall_score(y_test, y_pred)
+    f1 = f1_score(y_test, y_pred)
+
+    # Store Results
+    results[name] = {
+        "Accuracy": accuracy,
+        "Precision": precision,
+        "Recall": recall,
+        "F1 Score": f1,
+        "ROC-AUC": auc
+    }
+
+    # Save trained pipeline
+    fitted_pipelines[name] = pipe
+
+    # Display Results
+    print(f"Accuracy : {accuracy:.4f}")
+    print(f"Precision: {precision:.4f}")
+    print(f"Recall   : {recall:.4f}")
+    print(f"F1 Score : {f1:.4f}")
+    print(f"ROC-AUC  : {auc:.4f}")
+
+# Create model comparison table
+
+results_df = pd.DataFrame(results).T
+
+results_df = results_df.sort_values(
+    by="ROC-AUC",
+    ascending=False
+)
+
+display(results_df)
+# Select the best-performing model
+
+best_model_name = results_df.index[0]
+
+print("Best Performing Model:", best_model_name)
+
+best_pipe = fitted_pipelines[best_model_name]
+
+# Categorical feature names
+ohe = best_pipe.named_steps["prep"].named_transformers_["cat"]
+
+cat_features = ohe.get_feature_names(categorical_features)
+
+# Combine categorical + numerical feature names
+feature_names = list(cat_features) + numeric_features
+
+# Feature importance
+importance = best_pipe.named_steps["model"].feature_importances_
+
+importance_df = pd.DataFrame({
+    "Feature": feature_names,
+    "Importance": importance
+})
+
+importance_df = importance_df.sort_values(
+    by="Importance",
+    ascending=False
+)
+
+print(importance_df.head(10))
+
+# Assumes fitted_pipelines["Random Forest"] and X_test, y_test already exist
+rf_pipe = fitted_pipelines["Random Forest"]
+y_pred = rf_pipe.predict(X_test)
+
+cm = confusion_matrix(y_test, y_pred)
+print(cm)
+
+plt.figure(figsize=(5, 4.5))
+sns.heatmap(
+    cm, annot=True, fmt="d", cmap="Blues",
+    xticklabels=["Pred Low", "Pred High"],
+    yticklabels=["Actual Low", "Actual High"]
+)
+plt.title("Confusion Matrix — Random Forest")
+plt.tight_layout()
+plt.savefig("confusion_matrix_random_forest.png", dpi=150)
+plt.show()
